@@ -37,7 +37,18 @@ void CrearSolucion(PtrAnt ant)
 
     for(int step=1; step < NCiudades; step++)
     {
+        /* LINIA PENSAMENT
+        * Podriem paralelitzar el escollir seguent ciurat perque el codi
+        * pugui calcular concurrentment la millor solució? Podriem guardar
+        * el resultat en una variable i evitar les condicions de carrera amb un mutex
+        * per aixo hauriem de treure el escoger ciudad del for, encara que aixo
+        * no te molt de sentit perque realment estem escollint només una ciutat que
+        * no haguem visitat que es basicament la seguent de la que hem visitat, no necessitem
+        * realitzar calculs, VEREDICTO = Millor no paralelitzar aquesta secció
+        * PENDENT = Comprovar que este veredicto es correcte
+        */
         int next = EscogerSiguienteCiudad(ant, current);
+
 
         ant->Camino[step] = next;
         ant->Visitado[next] = 1;
