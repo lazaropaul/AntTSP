@@ -1,0 +1,7 @@
+*.o
+*.exe
+AntTspConc
+AntTspSec
+AntTspDebug
+gmon.out
+Exemples_Materials

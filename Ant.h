@@ -1,3 +1,10 @@
+/* ---------------------------------------------------------------
+Práctica 2.
+Código fuente: AntTspConc.zip
+Grau Informàtica
+NIF i Nombre completo autor1.
+NIF i Nombre completo autor2.
+--------------------------------------------------------------- */
 //
 // Created by Fernando Cores Prado on 21/07/2026.
 //
@@ -39,15 +46,17 @@ typedef struct
 // Variables globales
 extern PtrAnt Hormigas;
 extern int NHormigas, Iteracion;
+// Estat del generador aleatori de cada formiga (Semillas[k] és de la formiga k).
+// Es guarda fora de TAnt perquè la formiga es reinicia (memset) a cada iteració.
+extern unsigned int *Semillas;
 
 // Prototipos Funciones.
-void CrearSolucion(PtrAnt ant);
-int EscogerSiguienteCiudad(PtrAnt ant, int current);
-int EscogerSiguienteCiudad2(PtrAnt ant, int current);
-int SeleccionarAleatoriamenteCiudadNoVisitada(PtrAnt ant);
+void CrearSolucion(PtrAnt ant, unsigned int *semilla);
+int EscogerSiguienteCiudad(PtrAnt ant, int current, unsigned int *semilla);
+int SeleccionarAleatoriamenteCiudadNoVisitada(PtrAnt ant, unsigned int *semilla);
 int SeleccionarCiudadNoVisitadaMasCercana(PtrAnt ant, int current);
-void EvaporarFeromonas(void);
-void DepositarFeromonas(void);
+void EvaporarFeromonas(int fila_ini, int fila_fin);
+void DepositarFeromonas(int fila_ini, int fila_fin);
 void MostrarHormiga(PtrAnt ant);
 void MostrarHormigaFichero(PtrAnt ant, FILE* fic);
 

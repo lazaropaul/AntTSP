@@ -1,3 +1,10 @@
+/* ---------------------------------------------------------------
+Práctica 2.
+Código fuente: AntTspConc.zip
+Grau Informàtica
+NIF i Nombre completo autor1.
+NIF i Nombre completo autor2.
+--------------------------------------------------------------- */
 //
 // Created by Fernando Cores Prado on 22/07/2026.
 //
@@ -12,6 +19,7 @@
 // Variables globales
 PtrAnt Hormigas=NULL;
 int NHormigas=DN_HORMIGAS, Iteracion;
+unsigned int *Semillas=NULL;
 
 
 /* Genera el recorrido completo para una hormiga. La hormiga:
@@ -19,7 +27,7 @@ int NHormigas=DN_HORMIGAS, Iteracion;
     2. Va seleccionando ciudades.
     3. Calcula la longitud final.
 */
-void CrearSolucion(PtrAnt ant)
+void CrearSolucion(PtrAnt ant, unsigned int *semilla)
 {
     for(int i=0; i < NCiudades; i++)
         ant->Visitado[i] = 0;
@@ -37,17 +45,11 @@ void CrearSolucion(PtrAnt ant)
 
     for(int step=1; step < NCiudades; step++)
     {
-        /* LINIA PENSAMENT
-        * Podriem paralelitzar el escollir seguent ciurat perque el codi
-        * pugui calcular concurrentment la millor solució? Podriem guardar
-        * el resultat en una variable i evitar les condicions de carrera amb un mutex
-        * per aixo hauriem de treure el escoger ciudad del for, encara que aixo
-        * no te molt de sentit perque realment estem escollint només una ciutat que
-        * no haguem visitat que es basicament la seguent de la que hem visitat, no necessitem
-        * realitzar calculs, VEREDICTO = Millor no paralelitzar aquesta secció
-        * PENDENT = Comprovar que este veredicto es correcte
-        */
-        int next = EscogerSiguienteCiudad(ant, current);
+        /* Aquest bucle no es paral·lelitza ja que  cada pas depèn de la ciutat escollida en el pas
+           anterior i el càlcul de probabilitats només recorre N ciutats,
+           un gra massa fi per compensar el cost de sincronitzar fils, el paral·lelisme
+           s'explota a nivell de formiga, amb gra més gruix. */
+        int next = EscogerSiguienteCiudad(ant, current, semilla);
 
 
         ant->Camino[step] = next;
@@ -67,14 +69,14 @@ void CrearSolucion(PtrAnt ant)
    donde:  τ = feromona, η = 1/distancia
 */
 
-int EscogerSiguienteCiudad(PtrAnt ant, int current)
+int EscogerSiguienteCiudad(PtrAnt ant, int current, unsigned int *semilla)
 {
     double probabilities[DMAX_CIUDADES];
     double total = 0.0;
 
     // Implementación la exploración ε-greedy. A la hora de escoger la siguiente ciudad existe una probabilidad de DProbAletoria
     // de seleccionarla aleatoriamente.
-    if (random_double()<DProbAletoria)
+    if (random_double_r(semilla)<DProbAletoria)
         return SeleccionarCiudadNoVisitadaMasCercana(ant,current);
 
     // Calculamos probabilidades selección
@@ -102,7 +104,7 @@ int EscogerSiguienteCiudad(PtrAnt ant, int current)
     }
 
     // Seleccionamos ciudad en función de la probabilidad calculada y el metodo de la ruleta.
-    double r = (random_double()+1e-40) * total;
+    double r = (random_double_r(semilla)+1e-40) * total;
     double cumulative = 0.0;
 
     for(int j=0; j<NCiudades; j++)
@@ -119,7 +121,7 @@ int EscogerSiguienteCiudad(PtrAnt ant, int current)
 
 
 /* Seleccionar ciudad aleatoriamente */
-int SeleccionarAleatoriamenteCiudadNoVisitada(PtrAnt ant)
+int SeleccionarAleatoriamenteCiudadNoVisitada(PtrAnt ant, unsigned int *semilla)
 {
     int candidatos[NCiudades];
     int count = 0;
@@ -133,7 +135,7 @@ int SeleccionarAleatoriamenteCiudadNoVisitada(PtrAnt ant)
     if(count == 0)
         return -1;
 
-    return candidatos[rand() % count];
+    return candidatos[rand_r(semilla) % count];
 }
 
 
@@ -158,10 +160,13 @@ int SeleccionarCiudadNoVisitadaMasCercana(PtrAnt ant, int current)
     return mejor_ciudad;
 }
 
-/* Simula la evaporación natural de las feromonas. Evita que las decisiones antiguas dominen indefinidamente. */
-void EvaporarFeromonas(void)
+/* Simula la evaporación natural de las feromonas. Evita que las decisiones antiguas dominen indefinidamente.
+   Només tracta les files [fila_ini, fila_fin) de la matriu de feromones. Cada fil evapora
+   les seves files, i com que són disjuntes no cal cap mutex
+ */
+void EvaporarFeromonas(int fila_ini, int fila_fin)
 {
-    for(int i=0; i < NCiudades; i++)
+    for(int i=fila_ini; i < fila_fin; i++)
     {
         for(int j=0; j < NCiudades; j++)
         {
@@ -174,9 +179,18 @@ void EvaporarFeromonas(void)
 }
 
 /* Cada hormiga refuerza las aristas utilizadas en su solución. Las rutas más cortas depositan
-   más cantidad de feromona. */
+   más cantidad de feromona.
 
-void DepositarFeromonas(void)
+   El propietari de la fila es el que calcula les feromones, es a dir, que cada
+   formiga calcula la seva fila de feromones, evitem aixi indeterminisme a causa de operacions de coma flotant
+
+   (0.1 + 0.2) + 0.3 = 0.6000000000000001
+    0.1 + (0.2 + 0.3) = 0.6
+
+    evitem també condicions de carrera en el cas de que 2 formigues passin per les mateixes
+    arestes
+*/
+void DepositarFeromonas(int fila_ini, int fila_fin)
 {
     for(int k=0; k<NHormigas; k++)
     {
@@ -187,13 +201,19 @@ void DepositarFeromonas(void)
             int from = Hormigas[k].Camino[i];
             int to = Hormigas[k].Camino[(i + 1) % NCiudades];
 
-            MatrizFeromonas[from][to] += contribution;
-            if (MatrizFeromonas[from][to] > DTAU_MAX)
-                MatrizFeromonas[from][to] = DTAU_MAX;
+            // Aresta (from,to): la fila 'from' pertany a aquest fil?
+            if (from >= fila_ini && from < fila_fin) {
+                MatrizFeromonas[from][to] += contribution;
+                if (MatrizFeromonas[from][to] > DTAU_MAX)
+                    MatrizFeromonas[from][to] = DTAU_MAX;
+            }
 
-            MatrizFeromonas[to][from] += contribution;
-            if (MatrizFeromonas[to][from] > DTAU_MAX)
-                MatrizFeromonas[to][from] = DTAU_MAX;
+            // Aresta simètrica (to,from): la fila 'to' pertany a aquest fil?
+            if (to >= fila_ini && to < fila_fin) {
+                MatrizFeromonas[to][from] += contribution;
+                if (MatrizFeromonas[to][from] > DTAU_MAX)
+                    MatrizFeromonas[to][from] = DTAU_MAX;
+            }
         }
     }
 }
