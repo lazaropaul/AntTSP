@@ -1,3 +1,10 @@
+/* ---------------------------------------------------------------
+Práctica 2.
+Código fuente: AntTspConc.zip
+Grau Informàtica
+NIF i Nombre completo autor1.
+NIF i Nombre completo autor2.
+--------------------------------------------------------------- */
 //
 // Created by Fernando Cores Prado on 22/07/2026.
 //
@@ -99,6 +106,12 @@ double random_double(void) {
     return (double)rand() / RAND_MAX;
 }
 
+/* Versió reentrant: l'estat del generador és *semilla (una per formiga), en lloc de
+   l'estat global compartit de rand(). Així cada formiga té la seva seqüència aleatòria. */
+double random_double_r(unsigned int *semilla) {
+    return (double)rand_r(semilla) / RAND_MAX;
+}
+
 
 /* ******************************************************************** */
 //         Funciones de reserva dinamica de memoria
@@ -127,4 +140,17 @@ void LiberarMatrizDistancias(double** matriz)
 {
     free(matriz[0]);
     free(matriz);
+}
+
+
+/* Depuració: escriu la matriu de feromones en format hexadecimal (%a), que representa
+   cada double de manera exacta. Permet comprovar amb un diff que el dipòsit de feromones
+   dona exactament el mateix resultat (bit a bit) sigui quin sigui el nombre de fils. */
+void GuardarMatrizFeromonas(FILE *fic)
+{
+    for (int i=0; i<NCiudades; i++) {
+        for (int j=0; j<NCiudades; j++)
+            fprintf(fic, "%a ", MatrizFeromonas[i][j]);
+        fprintf(fic, "\n");
+    }
 }

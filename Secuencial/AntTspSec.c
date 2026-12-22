@@ -71,11 +71,6 @@ int main(int argc, char **argv)
         exit(5);
     }
 
-    /* LINIA PENSAMENT
-    * Creem aqui el pool de fils perque només l'hem de crear una vegada
-    * al principi de la execució del codi
-    */
-
     //double inicio = clock();
     clock_gettime(CLOCK_MONOTONIC, &inicio);
 
@@ -87,24 +82,12 @@ int main(int argc, char **argv)
         // Se procesan todas las hormigas en cada iteración
         for(int k=0; k<NHormigas; k++)
         {
-            /* LINIA PENSAMENT
-             * Per cada formiga, crear una tasca i assignar-la 
-             * al pool de fils perque sigui processada
-            */
             // Inicializar Hormigas
             memset(&(Hormigas[k]),0,sizeof(TAnt));
 
             // Se genera la solución de la hormiga
             CrearSolucion(&(Hormigas[k]));
 
-            /* LINIA PENSAMENT
-            * Al actualitzar hem d'anar amb compte ja que no podem tindre
-            * condicions de carrera, per això hauriem de iniciar un mutex
-            * que permeti entrar i escriure la variable de millor ruta, 
-            * i tancarlo un cop finalitzada la tasca, es important obrir i tancar en el minim nombre d'instruccions
-            * possible, per aixo hauriem de evitar que el mutex agafi coses com el printf("\n");
-            * per intentar bloquejar el minim els accessos a memoria
-            */
             // Se actualiza la mejor solución.
             if(Hormigas[k].Longitud < MejorHormiga.Longitud) {
                 memcpy(&MejorHormiga,&(Hormigas[k]),sizeof(TAnt));
@@ -114,25 +97,8 @@ int main(int argc, char **argv)
             }
         }
 
-        /* LINIA PENSAMENT
-        * Podem anar evaporant les feromones anteriors mentres
-        * les formigues acaben de calcular les noves rutes, suposant
-        * que les formigues no necessiten la informació de evaporar
-        * per aixo podriem copiar l'array de feromones en una variable
-        * temporal, aixi mentres les formigues utilitzen el array de feromones
-        * el fil principal pot anar avançant feina i evaporant les feromones
-        * del array real, crec que aixo es una tecnica real, maximitzem la
-        * paralelització de les tasques al maxim
-        */
-
         // Se evaporan las feromonas.
         EvaporarFeromonas();
-
-        /* LINIA PENSAMENT
-        * Aqui hem de introduir una barrera, ja que fins que totes les formigues
-        * no hagin acabat de calcular les seves rutes, no podem calcular la nova
-        * matriu de feromones a partir de les rutes que han generat les formigues
-        */
 
         // Se depositan nuevas feromonas asociadas con los nuevos caminos/soluciones.
         DepositarFeromonas();

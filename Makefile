@@ -1,7 +1,9 @@
 CC = gcc
 LD = gcc
-CFLAGS = -g -O3 -pg -Wall -pedantic -c
-LDFLAGS = -O3 -pg -o
+# -pthread: compilar i enllaçar amb la llibreria de fils POSIX.
+# S'ha tret -pg: gprof només perfila el fil principal i afegeix sobrecost a les mesures.
+CFLAGS = -g -O3 -Wall -pedantic -pthread -c
+LDFLAGS = -O3 -pthread -o
 
 # libraries
 LIBS = -L. -lm
@@ -17,19 +19,30 @@ ifeq ($(OS),Windows)
 	DEL = del
 else	#assume Linux/Unix
 	EXE =
-	DEL = rm
+	DEL = rm -f
 endif
 
-all:	AntTspSec$(EXE)
+all:	AntTspConc$(EXE) AntTspSec$(EXE)
 
 OBJ = AntTspSec.o Ant.o Tsp.o
 
-AntTspSec$(EXE):	$(OBJ)
-		$(LD) $(OBJ) $(LIBS) $(LDFLAGS) $@
+# Versió concurrent.
+AntTspConc$(EXE):	$(OBJ)
+		$(LD) $(LDFLAGS) $@ $(OBJ) $(LIBS)
 
-%.o: 	%.c %.h
-		$(CC) $(INCLUDES) $(CFLAGS) $<
+%.o: 	%.c Ant.h Tsp.h
+		$(CC) $(INCLUDES) $(CFLAGS) $< -o $@
+
+# Versió seqüencial original (per comparar temps i resultats). Mateixa optimització.
+SEQ_SRC = Secuencial/AntTspSec.c Secuencial/Ant.c Secuencial/Tsp.c
+AntTspSec$(EXE):	$(SEQ_SRC) Secuencial/Ant.h Secuencial/Tsp.h
+		$(CC) -O3 -Wall -ISecuencial $(SEQ_SRC) $(LIBS) -o $@
+
+# Versió concurrent que bolca la matriu final de feromones (%a) per stderr,
+# per comprovar que el dipòsit és determinista bit a bit.
+AntTspDebug$(EXE):	AntTspSec.c Ant.c Tsp.c Ant.h Tsp.h
+		$(CC) -O3 -Wall -pthread -DDEBUG_FEROMONAS -I. AntTspSec.c Ant.c Tsp.c $(LIBS) -o $@
 
 clean:
 		$(DEL) *.o
-		$(DEL) AntTspSec$(EXE)
+		$(DEL) AntTspConc$(EXE) AntTspSec$(EXE) AntTspDebug$(EXE)
