@@ -24,7 +24,7 @@ endif
 
 all:	AntTspConc$(EXE) AntTspSec$(EXE)
 
-OBJ = AntTspSec.o Ant.o Tsp.o
+OBJ = AntTspConc.o Ant.o Tsp.o
 
 # Versió concurrent.
 AntTspConc$(EXE):	$(OBJ)
@@ -40,8 +40,8 @@ AntTspSec$(EXE):	$(SEQ_SRC) Secuencial/Ant.h Secuencial/Tsp.h
 
 # Versió concurrent que bolca la matriu final de feromones (%a) per stderr,
 # per comprovar que el dipòsit és determinista bit a bit.
-AntTspDebug$(EXE):	AntTspSec.c Ant.c Tsp.c Ant.h Tsp.h
-		$(CC) -O3 -Wall -pthread -DDEBUG_FEROMONAS -I. AntTspSec.c Ant.c Tsp.c $(LIBS) -o $@
+AntTspDebug$(EXE):	AntTspConc.c Ant.c Tsp.c Ant.h Tsp.h
+		$(CC) -O3 -Wall -pthread -DDEBUG_FEROMONAS -I. AntTspConc.c Ant.c Tsp.c $(LIBS) -o $@
 
 clean:
 		$(DEL) *.o
