@@ -5,3 +5,9 @@ AntTspSec
 AntTspDebug
 gmon.out
 Exemples_Materials
+# LaTeX
+Informe/*.aux
+Informe/*.log
+Informe/*.fls
+Informe/*.fdb_latexmk
+Informe/*.out

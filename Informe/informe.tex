@@ -1,0 +1,247 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[catalan]{babel}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18, /pgf/number format/use comma}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+
+\title{Pràctica 2: AntTSP concurrent amb Pthreads}
+\author{NIF i Nom complet autor 1 \\ NIF i Nom complet autor 2}
+\date{Sistemes Concurrents i Paral·lels --- Grau en Enginyeria Informàtica --- Desembre 2026}
+
+\begin{document}
+\maketitle
+
+% ---------------------------------------------------------------------------
+\section{Resum}
+
+La versió concurrent (\code{AntTspConc.c}) reparteix entre fils POSIX la construcció de les rutes i el dipòsit de feromones de l'algorisme de colònia de formigues. Amb \code{tsp50}, 1000 formigues i 1000 iteracions, és \textbf{2,6 vegades més ràpida amb 4 fils} i \textbf{2,8 vegades amb 6 fils} que la versió seqüencial original. A més, dona exactament el mateix resultat amb qualsevol nombre de fils.
+
+% ---------------------------------------------------------------------------
+\section{Entorn de proves}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{ll}
+\toprule
+Processador & Intel Core i7-8650U a 1,90 GHz (turbo fins a 4,2 GHz), portàtil \\
+Nuclis & \textbf{4 nuclis físics, 8 fils lògics} (Hyper-Threading) \\
+Memòria & 16 GB \\
+Sistema operatiu & Fedora Linux, nucli 7.3.8 \\
+Compilador & GCC 16.2.1, \code{-O3 -pthread} (les dues versions) \\
+Paràmetres & $\alpha=1$, $\beta=5$, evaporació 0,5, $\tau\in[0{,}1;\,10]$, $\varepsilon=0{,}25$, \code{srand(5)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------------------
+\section{Disseny de la solució}
+
+\textbf{Pool de fils.} El \code{main} crea els \code{-t} fils \emph{una sola vegada}, abans del bucle d'iteracions, i els reutilitza a totes les iteracions. Mentre els fils calculen, el \code{main} està bloquejat en una variable de condició, de manera que només hi ha \code{-t} fils fent feina.
+
+\textbf{Repartiment equilibrat.} Cada fil rep un bloc contigu de formigues i un bloc de files de la matriu de feromones. Amb $N$ elements i $T$ fils, cada fil en rep $\lfloor N/T \rfloor$, i els $N \bmod T$ primers en reben un més. Tota la feina queda assignada i la diferència màxima entre fils és d'un element. Totes les formigues fan la mateixa feina ($C$ passos), així que el repartiment estàtic queda equilibrat sense cap cua de tasques.
+
+\textbf{Una iteració} (figura~\ref{fig:iteracio}) té dues fases separades per una barrera:
+\begin{enumerate}
+  \item \textbf{Fase 1.} Cada fil construeix les rutes de les seves formigues, calcula la millor ruta local i actualitza la millor global amb \emph{un sol} bloqueig de \code{MutexMejor}.
+  \item \textbf{Barrera.} Cap fil toca les feromones fins que totes les rutes estan acabades: la fase 1 llegeix la matriu i la fase 2 l'escriu.
+  \item \textbf{Fase 2.} Cada fil evapora i diposita feromona \emph{només a les seves files}. Com que les files són disjuntes, no cal cap mutex.
+  \item \textbf{Final.} Cada fil decrementa \code{Pendientes}, i l'últim desperta el \code{main}. La iteració següent no comença fins aleshores, de manera que ningú llegeix la matriu mentre algun fil encara hi escriu.
+\end{enumerate}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\footnotesize, >=Stealth,
+  box/.style={draw, rounded corners=3pt, align=center, minimum height=1.45cm, text width=2.35cm},
+  lbl/.style={font=\scriptsize\itshape, text=black!60}]
+  % Fils treballadors
+  \node[box, text width=2.6cm] (w0) at (0,0) {\textbf{Esperar}\\ \code{wait(CondInicio)}};
+  \node[box] (w1) at (3.05,0) {\textbf{Fase 1}\\ rutes del meu bloc\\ + \code{MutexMejor}};
+  \node[box, text width=1.35cm, fill=blue!8, draw=blue!60!black, thick] (w2) at (5.6,0) {\textbf{Barrera}};
+  \node[box] (w3) at (8.15,0) {\textbf{Fase 2}\\ evaporar i dipositar\\ a les meves files};
+  \node[box] (w4) at (11.2,0) {\textbf{Fi d'iteració}\\ \code{Pendientes-{}-}\\ l'últim: \code{signal}};
+  % Main
+  \node[box] (m1) at (0,2.6)  {\textbf{Iteració $i$}\\ \code{Pendientes = T}\\ \code{broadcast}};
+  \node[box, dashed, text width=7.25cm] (m2) at (5.6,2.6) {\textbf{main bloquejat}\\ \code{pthread\_cond\_wait(CondFin)}: no consumeix CPU};
+  \node[box] (m3) at (11.2,2.6) {\textbf{Progrés}\\ mostrar la millor\\ $i \leftarrow i+1$};
+  % Connexions
+  \draw[->] (m1) -- (m2);  \draw[->] (m2) -- (m3);
+  \draw[->] (w0) -- (w1);  \draw[->] (w1) -- (w2);  \draw[->] (w2) -- (w3);  \draw[->] (w3) -- (w4);
+  \draw[->] (m1) -- node[right, lbl] {broadcast(CondInicio)} (w0);
+  \draw[->] (w4) -- node[left, lbl] {signal(CondFin)} (m3);
+  \draw[->] (m3.north) -- ++(0,0.4) -| node[pos=0.25, above, lbl] {iteració següent} (m1.north);
+  \node[lbl, rotate=90] at (-1.85,2.6) {fil principal};
+  \node[lbl, rotate=90] at (-1.85,0) {cada fil (en paral·lel)};
+\end{tikzpicture}
+\caption{Una iteració: el \code{main} coordina i els fils treballadors fan les dues fases.}
+\label{fig:iteracio}
+\end{figure}
+
+\begin{table}[h]
+\centering
+\begin{tabularx}{\textwidth}{lll X}
+\toprule
+Mecanisme & Variable & On & Funció \\
+\midrule
+Var. condició & \code{CondInicio} & main $\to$ fils & Començar una iteració o acabar (\code{broadcast}) \\
+Var. condició & \code{CondFin} & fils $\to$ main & L'últim fil avisa que la iteració ha acabat (\code{signal}) \\
+Mutex & \code{MutexControl} & coordinació & Protegeix \code{IteracionActual}, \code{Pendientes} i \code{Finalizar} \\
+Mutex & \code{MutexMejor} & millor solució & Un bloqueig per fil i iteració, gràcies al millor local \\
+Barrera & \code{Barrera} & entre fases & Separa la construcció de rutes del dipòsit de feromones \\
+\bottomrule
+\end{tabularx}
+\caption{Mecanismes de sincronització. Totes les esperes són \code{pthread\_cond\_wait} o \code{pthread\_barrier\_wait}: no hi ha espera activa.}
+\end{table}
+
+La tria de la ciutat següent dins d'una ruta \emph{no} es paral·lelitza: cada pas depèn del pas anterior i només recorre $C \approx 50$ ciutats, un gra massa fi per compensar el cost de sincronitzar fils.
+
+% ---------------------------------------------------------------------------
+\section{Condicions de carrera i determinisme}
+
+El programa dona la mateixa solució i la mateixa matriu de feromones, \emph{bit a bit}, amb qualsevol nombre de fils. Per aconseguir-ho s'han eliminat tres fonts de no-determinisme:
+
+\begin{itemize}
+  \item \textbf{\code{rand()} compartit.} Té un únic estat per a tots els fils: l'ordre en què el consumeixen depèn del planificador, i glibc el serialitza amb un lock intern. Ara cada formiga té el seu propi estat \code{rand\_r} (\code{Semillas[k]}), inicialitzat al \code{main} a partir de \code{srand(5)}. Una formiga obté els mateixos nombres sigui quin sigui el fil que la processa.
+  \item \textbf{Dipòsit de feromones.} Si cada fil dipositava la feromona de les seves formigues, calia un mutex per evitar curses. Tot i amb el mutex, l'ordre de les sumes sobre una mateixa cel·la canviaria d'una execució a l'altra. La suma en coma flotant no és associativa ($(0{,}1+0{,}2)+0{,}3 \neq 0{,}1+(0{,}2+0{,}3)$), i un sol bit de diferència pot canviar una decisió de la ruleta. Per això hem fet servir el criteri del \emph{propietari}: cada fil és l'únic que escriu a les seves files i recorre totes les formigues en el mateix ordre que la versió seqüencial. Cada cel·la rep exactament la mateixa seqüència de sumes i no cal cap mutex. El cost és que cada fil recorre els $H \times C$ trams de tots els camins (unes 50.000 comparacions amb \code{tsp50}), molt menys que la construcció de les rutes ($H \times C^2$ càlculs amb \code{pow}).
+  \item \textbf{Empats a la millor solució.} Les distàncies són enteres i hi ha empats sovint. El desempat es fa per iteració i per índex de formiga, igual que la versió seqüencial, i no per quin fil arriba primer al mutex.
+\end{itemize}
+
+\textbf{Verificació.} L'script \code{comprovar\_determinisme.sh} compila una variant que escriu la matriu final de feromones en format \code{\%a} (la representació exacta de cada \code{double}). Executa \code{tsp10}, \code{tsp20}, \code{tsp40} i \code{tsp50} amb 1, 2, 3, 4, 5, 7, 8 i 16 fils, dues vegades cada configuració, i compara la solució i la matriu: totes coincideixen. La solució no és la mateixa que la de la versió seqüencial original, perquè aquesta treu els nombres aleatoris d'una sola seqüència de \code{rand()}. La referència seqüencial passa a ser \code{-t 1}.
+
+% ---------------------------------------------------------------------------
+\section{Control d'errors}
+
+Es comprova el retorn de totes les inicialitzacions (mutex, variables de condició, barrera), de les reserves de memòria, de \code{pthread\_create}, \code{pthread\_join} i \code{pthread\_barrier\_wait}, i que \code{-t} i \code{-h} siguin com a mínim 1. Si falla un \code{pthread\_create}, es fa \code{pthread\_cancel} i \code{pthread\_join} dels fils ja creats. Aquests fils estan esperant a \code{pthread\_cond\_wait}, que és un punt de cancel·lació. Un gestor de neteja (\code{pthread\_cleanup\_push}) allibera \code{MutexControl}, perquè el fil cancel·lat no es quedi el mutex i bloquegi els altres. Ho hem provat limitant la memòria virtual (\code{ulimit -v 300000}) i demanant 300 fils: la creació del fil 36 falla, els 36 fils anteriors es cancel·len i el programa acaba amb el codi 6 sense quedar-se bloquejat.
+
+% ---------------------------------------------------------------------------
+\section{Anàlisi de prestacions}
+
+\textbf{Metodologia.} L'script \code{benchmark.sh} executa la versió seqüencial original (\code{AntTspSec}) i la concurrent (\code{AntTspConc}) amb 1, 2, 3, 4, 6, 8, 12 i 16 fils, sobre \code{tsp40} i \code{tsp50}, amb 1000 formigues i 1000 iteracions. Cada configuració s'executa 3 vegades i se'n pren la mediana. El temps és el que mesura el programa amb \code{CLOCK\_MONOTONIC}.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{r rrr rrr}
+\toprule
+ & \multicolumn{3}{c}{\code{tsp40}} & \multicolumn{3}{c}{\code{tsp50}} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Fils & Temps (s) & Speedup & Eficiència & Temps (s) & Speedup & Eficiència \\
+\midrule
+Seq. & 17,38 & -- & -- & 26,25 & -- & -- \\
+1  & 16,37 & 1,06 & 1,06 & 26,61 & 0,99 & 0,99 \\
+2  & 9,74  & 1,78 & 0,89 & 15,73 & 1,67 & 0,83 \\
+3  & 7,21  & 2,41 & 0,80 & 12,06 & 2,18 & 0,73 \\
+4  & 7,05  & 2,46 & 0,62 & 10,27 & 2,56 & 0,64 \\
+6  & 6,49  & 2,68 & 0,45 & \textbf{9,27} & \textbf{2,83} & 0,47 \\
+8  & 6,27  & 2,77 & 0,35 & 9,91  & 2,65 & 0,33 \\
+12 & 6,19  & 2,81 & 0,23 & 10,81 & 2,43 & 0,20 \\
+16 & 7,12  & 2,44 & 0,15 & 11,08 & 2,37 & 0,15 \\
+\bottomrule
+\end{tabular}
+\caption{Temps (mediana de 3 execucions), speedup $S = T_{seq}/T_p$ i eficiència $E = S/p$.}
+\label{tab:temps}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{subfigure}{0.49\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth, height=6.2cm, xmode=log, log basis x=2,
+  xtick={1,2,3,4,6,8,12,16}, xticklabels={1,2,3,4,6,8,12,16},
+  xlabel={Nombre de fils}, ylabel={Temps (s)}, ymin=0, ymax=38,
+  grid=major, grid style={black!12},
+  legend columns=2, legend style={font=\scriptsize, at={(0.5,0.98)}, anchor=north}]
+\addplot[blue!70!black, thick, mark=*] coordinates {(1,26.61) (2,15.73) (3,12.06) (4,10.27) (6,9.27) (8,9.91) (12,10.81) (16,11.08)};
+\addlegendentry{tsp50 concurrent}
+\addplot[black!50, thick, mark=square*] coordinates {(1,16.37) (2,9.74) (3,7.21) (4,7.05) (6,6.49) (8,6.27) (12,6.19) (16,7.12)};
+\addlegendentry{tsp40 concurrent}
+\addplot[blue!70!black, dashed, domain=1:16, samples=2] {26.25};
+\addlegendentry{tsp50 seqüencial}
+\addplot[black!50, dashed, domain=1:16, samples=2] {17.38};
+\addlegendentry{tsp40 seqüencial}
+\end{axis}
+\end{tikzpicture}
+\caption{Temps d'execució}
+\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth, height=6.2cm, xmode=log, log basis x=2,
+  xtick={1,2,3,4,6,8,12,16}, xticklabels={1,2,3,4,6,8,12,16},
+  xlabel={Nombre de fils}, ylabel={Speedup}, ymin=0, ymax=5,
+  grid=major, grid style={black!12},
+  legend style={font=\scriptsize, at={(0.98,0.03)}, anchor=south east}]
+\addplot[black, densely dashed] coordinates {(1,1) (2,2) (3,3) (4,4) (6,4) (8,4) (12,4) (16,4)};
+\addlegendentry{ideal (4 nuclis)}
+\addplot[blue!70!black, thick, mark=*] coordinates {(1,0.987) (2,1.669) (3,2.177) (4,2.558) (6,2.833) (8,2.648) (12,2.428) (16,2.370)};
+\addlegendentry{tsp50}
+\addplot[black!50, thick, mark=square*] coordinates {(1,1.061) (2,1.784) (3,2.410) (4,2.464) (6,2.679) (8,2.771) (12,2.806) (16,2.440)};
+\addlegendentry{tsp40}
+\draw[black!40, dotted, thick] (axis cs:4,0) -- (axis cs:4,5);
+\draw[black!40, dotted, thick] (axis cs:8,0) -- (axis cs:8,5);
+\node[font=\scriptsize, text=black!60, anchor=north east] at (axis cs:4,4.95) {4 físics};
+\node[font=\scriptsize, text=black!60, anchor=north east] at (axis cs:8,4.95) {8 lògics};
+\end{axis}
+\end{tikzpicture}
+\caption{Speedup respecte de la versió seqüencial}
+\end{subfigure}
+\caption{Prestacions en funció del nombre de fils (1000 formigues, 1000 iteracions).}
+\label{fig:prestacions}
+\end{figure}
+
+\textbf{Sobrecost amb 1 fil.} Amb un fil, la versió concurrent tarda el mateix que la seqüencial amb \code{tsp50} (+1\,\%) i és un 6\,\% més ràpida amb \code{tsp40}. La sincronització costa microsegons per iteració, i cada iteració dura entre 16 i 26\,ms. La petita diferència a favor de la versió concurrent s'explica per dos motius. D'una banda, \code{rand\_r} no té el lock intern de \code{rand()}. De l'altra, la seqüència aleatòria és diferent i canvia quantes vegades es pren la ciutat més propera, que no calcula cap \code{pow}. Aquesta diferència és de l'ordre de la variació entre execucions (vegeu més avall).
+
+\textbf{De 1 a 4 fils} el temps baixa clarament: amb 4 fils el speedup és de 2,5. L'eficiència, però, cau del 83--89\,\% amb 2 fils al 62--64\,\% amb 4. Hi ha tres causes:
+\begin{itemize}
+  \item \emph{Part no paral·lelitzable.} A la fase 2, cada fil recorre els camins de totes les formigues encara que només escrigui a les seves files. Aquest cost és fix per fil i no es redueix en afegir-ne.
+  \item \emph{Desequilibri a la barrera.} Totes les formigues fan $C$ passos, però en el 25\,\% dels passos trien la ciutat més propera, que és més barat que calcular les probabilitats. La barrera fa esperar tots els fils el més lent.
+  \item \emph{Soroll de mesura.} Les mesures s'han fet en un portàtil amb l'escriptori obert. La versió seqüencial amb \code{tsp50} ha tardat entre 23,6 i 27,0\,s (un 14\,\% de diferència), i per això fem servir la mediana.
+\end{itemize}
+
+\textbf{Més enllà de 4 fils} el guany és petit o negatiu. El processador té 4 nuclis físics, i els fils 5 a 8 són hyperthreading: dos fils comparteixen les unitats de coma flotant d'un nucli, i el càlcul de probabilitats és sobretot coma flotant (\code{pow}). El màxim s'assoleix amb 6 fils (\code{tsp50}) i amb 8--12 fils (\code{tsp40}). La diferència entre aquests valors és més petita que el soroll de mesura, així que de 6 a 12 fils el rendiment és pràcticament el mateix. Amb 16 fils hi ha el doble de fils que processadors lògics, i el temps puja per dos motius: els canvis de context, i que a la barrera s'ha d'esperar fils que el planificador ha tret de la CPU.
+
+\textbf{Problemes petits.} Amb \code{tsp10} (50 formigues, 500 iteracions) tot el càlcul dura uns 31\,ms. Amb 4 fils s'obté un speedup d'1,37, i amb 8 fils és més lent que la versió seqüencial (0,87), perquè cada fil només té 6--12 formigues per iteració i la sincronització pesa més que el càlcul. Amb \code{tsp20} (200 formigues, 2000 iteracions), el speedup ja és de 2,15 amb 4 fils (0,86\,s davant d'1,85\,s). La concurrència val la pena quan hi ha prou feina per iteració, com demana l'enunciat per als fitxers de 40 i 50 ciutats.
+
+% ---------------------------------------------------------------------------
+\section{Problemes trobats i solucions}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+\toprule
+Problema & Solució \\
+\midrule
+Amb \code{rand()} compartit, cada execució donava un resultat diferent. Una llavor per fil tampoc no servia: el resultat canviava amb el nombre de fils. & Una llavor \code{rand\_r} per \emph{formiga}. \\ \addlinespace
+Dipositar amb un mutex evita les curses, però no fixa l'ordre de les sumes, i el resultat variava en l'últim bit. & Dipòsit per files, en el mateix ordre que la versió seqüencial i sense mutex. \\ \addlinespace
+Amb longituds empatades, la millor solució depenia de quin fil agafava primer el mutex. & Desempat per iteració i per índex de formiga. \\ \addlinespace
+Primera idea: evaporar una còpia de la matriu mentre les formigues construïen rutes. & Descartada: copiar la matriu costa el mateix que evaporar-la i calia un fil més dels demanats amb \code{-t}. L'evaporació es fa en paral·lel a la fase 2. \\ \addlinespace
+Primera idea: una cua amb una tasca per formiga. & Descartada: amb 1000 formigues i 10.000 iteracions són $10^7$ bloquejos de la cua. Com que totes les formigues fan la mateixa feina, els blocs estàtics ja queden equilibrats. \\ \addlinespace
+En cancel·lar un fil dins \code{pthread\_cond\_wait}, el fil recupera el mutex abans d'acabar i bloqueja la resta. & Gestor de neteja que allibera el mutex. \\ \addlinespace
+El Makefile compilava amb \code{-pg}: \code{gprof} només perfila el fil principal i afegeix sobrecost a les mesures. & S'ha tret \code{-pg} i s'ha afegit \code{-pthread}. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% ---------------------------------------------------------------------------
+\section{Conclusions}
+
+\begin{itemize}
+  \item La versió concurrent és fins a 2,8 vegades més ràpida que la seqüencial amb els fitxers grans, i dona el mateix resultat amb qualsevol nombre de fils.
+  \item El rendiment escala fins als 4 nuclis físics. A partir d'aquí, el hyperthreading hi aporta poc, i amb més fils que processadors lògics el temps torna a pujar. El nombre de fils recomanat en aquesta màquina és de 4 a 6.
+  \item El dipòsit per files elimina el mutex de la matriu de feromones i fa que el resultat sigui determinista, a canvi d'un petit cost fix per fil.
+  \item Amb problemes petits, la sincronització pesa més que el càlcul i els fils gairebé no aporten res.
+\end{itemize}
+
+\end{document}
